@@ -1,0 +1,4 @@
+{
+  "default": {"in": 10.0, "out": 30.0},
+  "your-model-name": {"in": 2.5, "out": 10.0}
+}
