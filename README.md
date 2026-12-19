@@ -10,6 +10,8 @@ python spendcap.py --upstream https://api.openai.com --daily 5 --monthly 50 --pr
 
 Then point your agent's base URL at `http://127.0.0.1:8787` instead of the provider. Your API key still travels in the request headers to the provider as usual; the proxy never stores it.
 
+Not sure what a run would cost? Try the [agent cost estimator in your browser](https://own.ticassociation.com/docs/agent-cost-estimator/?via=f11): it shows why long runs cost more than their step count suggests and the step where a cap would stop them.
+
 ## What it does
 
 - Forwards OpenAI-compatible requests, including streamed responses, to the upstream you choose.
