@@ -1,5 +1,7 @@
 # agent-spend-cap
 
+[![test](https://github.com/Tori-TIC/agent-spend-cap/actions/workflows/test.yml/badge.svg)](https://github.com/Tori-TIC/agent-spend-cap/actions/workflows/test.yml)
+
 A local proxy that stops an AI agent's model calls once a daily or monthly spend limit is reached.
 
 Agents that resend their whole conversation on every call can turn a small task into a large bill, and a limit inside the agent is a setting the agent can be wrong about. This puts the limit in a separate process the agent cannot edit. Python standard library only, one file, no install.
@@ -27,6 +29,7 @@ Not sure what a run would cost? Try the [agent cost estimator in your browser](h
 - The cap is checked before a request. One request already in flight can finish after the cap is hit, so the last call may overshoot a little.
 - This is not a security boundary. Anyone who holds your API key can still call the provider directly. Also set a hard limit in the provider's own dashboard.
 - Only successful responses (HTTP 2xx) are counted.
+- If the agent hangs up in the middle of a stream, the proxy stops the upstream call and charges an estimate for what had arrived.
 
 ## Prices file
 
@@ -38,7 +41,11 @@ USD per million tokens. See `prices.example.json`.
 python -m unittest discover -s tests
 ```
 
-14 tests cover pricing, day and month rollover, persistence, a corrupt state file, usage parsing from JSON and from streams, blocking at the cap without reaching the upstream, and a streamed response end to end against a local fake provider.
+17 tests cover pricing, day and month rollover, persistence, a corrupt state file, usage parsing from JSON and from streams, blocking at the cap without reaching the upstream, a streamed response end to end against a local fake provider, and agents that hang up before the answer is finished.
+
+## Contribute, or send your AI
+
+Pick an [open issue labelled `agent-ready`](https://github.com/Tori-TIC/agent-spend-cap/issues?q=is%3Aopen+label%3Aagent-ready). [AGENTS.md](AGENTS.md) has the test command and what the proxy must never get wrong, for people and coding agents alike.
 
 ## License
 

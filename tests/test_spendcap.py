@@ -1,8 +1,11 @@
 import json
 import os
+import socket
+import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -82,11 +85,28 @@ class Usage(unittest.TestCase):
 
 class Upstream(BaseHTTPRequestHandler):
     calls = 0
+    cut_off = False
 
     def do_POST(self):
         type(self).calls += 1
         length = int(self.headers.get("Content-Length") or 0)
         self.rfile.read(length)
+        if self.path.endswith("/slow-stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b'data: {"model":"test-model","choices":[{"delta":{"content":"' + b"x" * 2000 + b'"}}]}\n\n')
+                    self.wfile.flush()
+                    time.sleep(0.01)
+            except OSError:
+                type(self).cut_off = True
+            self.close_connection = True
+            return
+        if self.path.endswith("/slow"):
+            time.sleep(0.3)
         if self.path.endswith("/stream"):
             events = (b'data: {"model":"test-model","choices":[{"delta":{"content":"hi"}}]}\n\n'
                       b'data: {"model":"test-model","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":500}}\n\n'
@@ -112,12 +132,14 @@ class Upstream(BaseHTTPRequestHandler):
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         Upstream.calls = 0
+        Upstream.cut_off = False
         self.up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         threading.Thread(target=self.up.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.proxy = spendcap.make_server(
             "127.0.0.1", 0, "http://127.0.0.1:%d" % self.up.server_address[1],
             os.path.join(self.tmp.name, "spend.json"), PRICES, daily=0.003, monthly=None)
+        self.proxy.handle_error = lambda *args: None
         threading.Thread(target=self.proxy.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.proxy.server_address[1]
 
@@ -153,6 +175,43 @@ class EndToEnd(unittest.TestCase):
         self.assertIn(b"[DONE]", body)
         with urllib.request.urlopen(self.base + "/_spend", timeout=10) as response:
             self.assertAlmostEqual(json.loads(response.read())["day"], 0.002)
+
+    def hang_up(self, path, read_first):
+        """Send a request, then drop the connection the way a crashed or impatient agent does."""
+        client = socket.create_connection(self.proxy.server_address[:2], timeout=10)
+        client.sendall(b"POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}" % path)
+        if read_first:
+            client.recv(500)
+        else:
+            time.sleep(0.1)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
+        client.close()
+
+    def wait_for_spend(self, seconds=5):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            with urllib.request.urlopen(self.base + "/_spend", timeout=10) as response:
+                day = json.loads(response.read())["day"]
+            if day > 0:
+                return day
+            time.sleep(0.05)
+        return 0.0
+
+    def test_a_client_that_hangs_up_mid_stream_is_still_charged(self):
+        self.hang_up(b"/v1/chat/completions/slow-stream", read_first=True)
+        self.assertGreater(self.wait_for_spend(), 0)
+
+    def test_a_client_that_hangs_up_mid_stream_stops_the_upstream_call(self):
+        self.hang_up(b"/v1/chat/completions/slow-stream", read_first=True)
+        self.wait_for_spend()
+        deadline = time.time() + 5
+        while time.time() < deadline and not Upstream.cut_off:
+            time.sleep(0.05)
+        self.assertTrue(Upstream.cut_off)
+
+    def test_a_client_that_hangs_up_before_a_json_answer_is_still_charged(self):
+        self.hang_up(b"/v1/chat/completions/slow", read_first=False)
+        self.assertAlmostEqual(self.wait_for_spend(), 0.002)
 
     def test_spend_endpoint_reports_totals(self):
         self.post()
