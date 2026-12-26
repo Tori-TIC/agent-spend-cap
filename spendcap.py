@@ -172,27 +172,37 @@ def make_server(host, port, upstream, state_path, prices, daily=None, monthly=No
             for key, value in response.headers.items():
                 if key.lower() not in HOP_BY_HOP:
                     self.send_header(key, value)
-            captured = bytearray()
+            succeeded = 200 <= (getattr(response, "status", None) or response.code) < 300
+
+            def charge(usage):
+                if succeeded:
+                    ledger.add(cost_usd(*usage, prices))
+
             if streaming:
-                self.send_header("Connection", "close")
-                self.end_headers()
-                while True:
-                    chunk = response.read(1024)
-                    if not chunk:
-                        break
-                    captured.extend(chunk)
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
-                self.close_connection = True
-                model, prompt, completion = usage_from_stream(bytes(captured), request_body)
+                captured = bytearray()
+                try:
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    while True:
+                        chunk = response.read(1024)
+                        if not chunk:
+                            break
+                        captured.extend(chunk)
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except ConnectionError:
+                    pass  # The agent hung up. What it already used is still charged below.
+                finally:
+                    self.close_connection = True
+                    response.close()
+                    charge(usage_from_stream(bytes(captured), request_body))
             else:
                 captured = response.read()
+                # Charge before answering, so an agent that hangs up cannot skip the bill.
+                charge(usage_from_body(captured, request_body))
                 self.send_header("Content-Length", str(len(captured)))
                 self.end_headers()
                 self.wfile.write(captured)
-                model, prompt, completion = usage_from_body(captured, request_body)
-            if 200 <= (getattr(response, "status", None) or response.code) < 300:
-                ledger.add(cost_usd(model, prompt, completion, prices))
 
         def log_message(self, *args):
             pass
