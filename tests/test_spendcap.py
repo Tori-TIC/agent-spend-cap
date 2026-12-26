@@ -28,6 +28,17 @@ class Cost(unittest.TestCase):
     def test_unknown_model_without_a_default_is_billed_at_the_built_in_worst_case(self):
         self.assertGreater(spendcap.cost_usd("who-knows", 1000, 500, {}), 0.02)
 
+    def test_dated_model_name_matches_base_entry_and_exact_entry_wins(self):
+        prices = {
+            "m": {"in": 1.0, "out": 2.0},
+            "m-2026-02-02": {"in": 5.0, "out": 10.0},
+            "default": {"in": 10.0, "out": 20.0},
+        }
+        self.assertAlmostEqual(spendcap.cost_usd("m-2026-02-02", 1000, 500, prices), 0.01)
+        self.assertAlmostEqual(spendcap.cost_usd("m-2026-01-01", 1000, 500, prices), 0.002)
+        self.assertAlmostEqual(spendcap.cost_usd("m-20260101", 1000, 500, prices), 0.002)
+        self.assertAlmostEqual(spendcap.cost_usd("m-mini", 1000, 500, prices), 0.02)
+
 
 class Limits(unittest.TestCase):
     def setUp(self):

@@ -11,6 +11,7 @@ The limit lives in a process the agent cannot edit. Standard library only.
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -34,8 +35,16 @@ def _utc(now=None):
     return datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+_DATED_MODEL = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$")
+
+
 def cost_usd(model, prompt_tokens, completion_tokens, prices):
-    price = prices.get(model) or prices.get("default") or WORST_CASE
+    price = prices.get(model)
+    if price is None:
+        base = _DATED_MODEL.sub("", model)
+        if base != model:
+            price = prices.get(base)
+    price = price or prices.get("default") or WORST_CASE
     return (prompt_tokens * price["in"] + completion_tokens * price["out"]) / 1_000_000
 
 
