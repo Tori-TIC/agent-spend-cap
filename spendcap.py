@@ -104,8 +104,18 @@ def usage_from_body(body, request_bytes=b""):
     return model, prompt, completion
 
 
+def _stream_count(value, previous):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return previous
+    try:
+        count = int(value)
+    except ValueError:
+        return previous
+    return count if count >= 0 else previous
+
+
 def usage_from_stream(stream, request_bytes=b""):
-    model, found = "", None
+    model, prompt, completion = "", None, None
     for line in stream.decode("utf-8", "replace").splitlines():
         if not line.startswith("data:") or line.strip() == "data: [DONE]":
             continue
@@ -113,16 +123,25 @@ def usage_from_stream(stream, request_bytes=b""):
             event = json.loads(line[5:].strip())
         except ValueError:
             continue
-        model = event.get("model", model)
-        usage = event.get("usage")
-        if usage:
-            prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
-            completion = usage.get("completion_tokens", usage.get("output_tokens"))
-            if prompt is not None and completion is not None:
-                found = (int(prompt), int(completion))
-    if found:
-        return model, found[0], found[1]
-    prompt, completion = _estimate(request_bytes, stream)
+        if not isinstance(event, dict):
+            continue
+        # A stream may report input in message_start and output in later events.
+        for part in (event.get("message"), event):
+            if not isinstance(part, dict):
+                continue
+            if isinstance(part.get("model"), str) and part["model"]:
+                model = part["model"]
+            usage = part.get("usage")
+            if not isinstance(usage, dict):
+                continue
+            inputs = usage.get("prompt_tokens", usage.get("input_tokens"))
+            outputs = usage.get("completion_tokens", usage.get("output_tokens"))
+            prompt = _stream_count(inputs, prompt)
+            completion = _stream_count(outputs, completion)
+    if prompt is None or completion is None:
+        estimated_prompt, estimated_completion = _estimate(request_bytes, stream)
+        prompt = max(prompt or 0, estimated_prompt)
+        completion = max(completion or 0, estimated_completion)
     return model, prompt, completion
 
 
