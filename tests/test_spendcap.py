@@ -78,6 +78,27 @@ class Usage(unittest.TestCase):
                   b"data: [DONE]\n\n")
         self.assertEqual(spendcap.usage_from_stream(stream), ("test-model", 7, 2))
 
+    def test_stream_combines_message_start_and_final_usage(self):
+        stream = (b'data: {"type":"message_start","message":{"model":"m","usage":{"input_tokens":50000}}}\n\n'
+                  b'data: {"type":"message_delta","usage":{"output_tokens":17}}\n\n')
+        self.assertEqual(spendcap.usage_from_stream(stream, b"x" * 40), ("m", 50000, 17))
+
+    def test_stream_keeps_last_output_count_including_zero(self):
+        stream = (b'data: {"message":{"model":"m","usage":{"input_tokens":9,"output_tokens":1}}}\n\n'
+                  b'data: {"usage":{"output_tokens":0}}\n\n'
+                  b'data: {"type":"message_stop"}\n\n')
+        self.assertEqual(spendcap.usage_from_stream(stream), ("m", 9, 0))
+
+    def test_incomplete_stream_keeps_reported_input_above_estimate(self):
+        stream = b'data: {"message":{"model":"m","usage":{"input_tokens":50000}}}\n\n'
+        self.assertEqual(spendcap.usage_from_stream(stream, b"x" * 40), ("m", 50000, len(stream) // 4))
+
+    def test_malformed_stream_counts_do_not_replace_valid_usage(self):
+        stream = (b'data: {"message":{"model":"m","usage":{"input_tokens":50000}}}\n\n'
+                  b'data: {"message":{"usage":{"input_tokens":"unknown"}}}\n\n'
+                  b'data: {"usage":{"input_tokens":-1,"output_tokens":17}}\n\n')
+        self.assertEqual(spendcap.usage_from_stream(stream), ("m", 50000, 17))
+
     def test_estimates_when_usage_is_missing(self):
         model, p, c = spendcap.usage_from_body(b"plain text with no usage", request_bytes=b"x" * 400)
         self.assertEqual((p, c), (100, 6))
